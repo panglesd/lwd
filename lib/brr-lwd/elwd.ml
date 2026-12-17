@@ -112,13 +112,36 @@ let update_children
     in
     Lwd_seq.Reducer.fold_dropped `Map schedule_for_removal dropped ();
     let preserve_focus = contains_focus self in
-    begin match Lwd_seq.Reducer.reduce reducer' with
+    let tree = Lwd_seq.Reducer.reduce reducer' in
+    (* Unmark the dropped nodes that are reused in the new tree.
+       Only fresh subtrees (with a null bound) can contain them. *)
+    let rec unmark = function
+      | Leaf node -> Jv.delete' (El.to_jv node) jv_toRemove
+      | Inner t ->
+        if Jv.is_null t.bound then (unmark t.left; unmark t.right)
+    in
+    Option.iter unmark tree;
+    (* Remove the nodes that are really dropped before inserting new ones:
+       having old and new nodes in the document at the same time can have
+       side effects (e.g. inserting a <details name=...> element closes it if
+       another one of the same group is already open). *)
+    let remove_child child () = match child with
+      | Leaf node ->
+        let node = El.to_jv node in
+        if Jv.is_some (Jv.get' node jv_toRemove) then (
+          (*Brr.Console.log ["Removing "; node];*)
+          Jv.delete' node jv_toRemove;
+          ignore (Jv.call' node jv_remove [||])
+        )
+      | Inner _ -> ()
+    in
+    Lwd_seq.Reducer.fold_dropped `Map remove_child dropped ();
+    begin match tree with
       | None -> ()
       | Some tree ->
         let rec update acc = function
           | Leaf node ->
             let node' = El.to_jv node in
-            Jv.delete' node' jv_toRemove;
             (*Brr.Console.log ["Updating "; node];*)
             if Jv.get' node' jv_parentNode != El.to_jv self then (
               if Jv.is_null acc
@@ -159,17 +182,6 @@ let update_children
         in
         ignore (update Jv.null tree)
     end;
-    let remove_child child () = match child with
-      | Leaf node ->
-        let node = El.to_jv node in
-        if Jv.is_some (Jv.get' node jv_toRemove) then (
-          (*Brr.Console.log ["Removing "; node];*)
-          Jv.delete' node jv_toRemove;
-          ignore (Jv.call' node jv_remove [||])
-        )
-      | Inner _ -> ()
-    in
-    Lwd_seq.Reducer.fold_dropped `Map remove_child dropped ();
     self
   end
 
